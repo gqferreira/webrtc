@@ -1,0 +1,66 @@
+# Gradle files
+.gradle
+build/
+*.apk
+*.ap_
+*.aab
+
+# Android Studio
+.idea/
+.idea/caches
+.idea/libraries
+.idea/modules.xml
+.idea/workspace.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+*.iml
+*.iws
+*.ipr
+local.properties
+
+# Built application files
+gen/
+bin/
+
+# Keystore files
+*.jks
+*.keystore
+
+# Log files
+*.log
+
+# Node modules (for hybrid projects)
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Cordova/React Native
+platforms/
+plugins/
+dist/
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE
+.vscode/
+*.swp
+*.swo
+*~
+
+# Dependencies
+.gradle
+/captures
+.cxx/
+.externalNativeBuild
+
+
+app/libs/libwebrtc-*
+app/src/main/res/raw/awsconfiguration.json
+app/build
