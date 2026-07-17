@@ -25,6 +25,27 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end" />
+
+        <LinearLayout
+            android:id="@+id/webrtc_stats_banner"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="12dp"
+            android:background="#AA000000"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <TextView
+                android:id="@+id/webrtc_stats_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Estado: conectando..."
+                android:textColor="#20E04A"
+                android:textSize="14sp"
+                android:typeface="monospace"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
     </FrameLayout>
 
     <LinearLayout

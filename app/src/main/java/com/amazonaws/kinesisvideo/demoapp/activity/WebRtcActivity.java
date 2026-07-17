@@ -35,6 +35,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
@@ -99,6 +100,7 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.UUID;
@@ -153,6 +155,22 @@ public class WebRtcActivity extends AppCompatActivity {
 
     private EditText dataChannelText = null;
     private Button sendDataChannelButton = null;
+    private TextView webrtcStatsText = null;
+
+    private volatile String bannerConnectionState = "INITIALIZING";
+    private volatile String bannerLatencyMs = "--";
+    private volatile String bannerVideoRateKbps = "--";
+    private volatile String bannerVideoJitterMs = "--";
+    private volatile String bannerAudioRateKbps = "--";
+    private volatile String bannerAudioJitterMs = "--";
+    private volatile String bannerLocalAddress = "--";
+    private volatile String bannerRemoteAddress = "--";
+    private volatile String bannerPathType = "UNDEFINED";
+
+    private double lastVideoTimestampUs = -1d;
+    private long lastVideoBytes = -1L;
+    private double lastAudioTimestampUs = -1d;
+    private long lastAudioBytes = -1L;
 
     private String mChannelArn;
     private String mClientId;
@@ -568,6 +586,7 @@ public class WebRtcActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(final Bundle savedInstanceState) {
+		// package:mine 
 
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -710,6 +729,9 @@ public class WebRtcActivity extends AppCompatActivity {
         remoteView = findViewById(R.id.remote_view);
         remoteView.init(rootEglBase.getEglBaseContext(), null);
 
+        webrtcStatsText = findViewById(R.id.webrtc_stats_text);
+        renderStatsBanner();
+
         dataChannelText = findViewById(R.id.data_channel_text);
         sendDataChannelButton = findViewById(R.id.send_data_channel_text);
         // Disable data channel functionality when WebRTC Storage Session is enabled
@@ -788,6 +810,7 @@ public class WebRtcActivity extends AppCompatActivity {
             @Override
             public void onIceConnectionChange(final PeerConnection.IceConnectionState iceConnectionState) {
                 super.onIceConnectionChange(iceConnectionState);
+                updateBannerConnectionState(iceConnectionState);
                 if (iceConnectionState == PeerConnection.IceConnectionState.FAILED) {
                     runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Connection to peer failed!", Toast.LENGTH_LONG).show());
                 } else if (iceConnectionState == PeerConnection.IceConnectionState.CONNECTED) {
@@ -851,11 +874,242 @@ public class WebRtcActivity extends AppCompatActivity {
                 for (final Map.Entry<String, RTCStats> entry : statsMap.entrySet()) {
                     Log.d(TAG, "Stats: " + entry.getKey() + ", " + entry.getValue());
                 }
+                updateBannerStats(statsMap);
             }), 0, 10, TimeUnit.SECONDS);
         }
 
         addDataChannelToLocalPeer();
         addStreamToLocalPeer();
+    }
+
+    private void updateBannerConnectionState(final PeerConnection.IceConnectionState state) {
+        switch (state) {
+            case NEW:
+                bannerConnectionState = "INITIALIZING";
+                break;
+            case CHECKING:
+                bannerConnectionState = "NEGOCIATING";
+                break;
+            case CONNECTED:
+            case COMPLETED:
+                bannerConnectionState = "CONNECTED";
+                break;
+            case DISCONNECTED:
+                bannerConnectionState = "DISCONNECTED";
+                break;
+            case FAILED:
+                bannerConnectionState = "FAILED";
+                break;
+            case CLOSED:
+                bannerConnectionState = "CLOSED";
+                break;
+            default:
+                bannerConnectionState = state.name();
+                break;
+        }
+        renderStatsBanner();
+    }
+
+    private void updateBannerStats(final Map<String, RTCStats> statsMap) {
+        Long newestVideoBytes = null;
+        double newestVideoTimestampUs = -1d;
+        Double newestVideoJitterSeconds = null;
+
+        Long newestAudioBytes = null;
+        double newestAudioTimestampUs = -1d;
+        Double newestAudioJitterSeconds = null;
+
+            String selectedLocalCandidateId = null;
+            String selectedRemoteCandidateId = null;
+        Double selectedRttSeconds = null;
+
+        for (Map.Entry<String, RTCStats> entry : statsMap.entrySet()) {
+            final RTCStats stats = entry.getValue();
+            final Map<String, Object> members = stats.getMembers();
+            final String statsType = stats.getType();
+
+            if ("inbound-rtp".equals(statsType) || "outbound-rtp".equals(statsType)) {
+                final String mediaType = getStringMember(members, "kind", getStringMember(members, "mediaType", ""));
+                final Long bytes = getLongMember(members, "bytesReceived", getLongMember(members, "bytesSent", null));
+                final Double jitterSeconds = getDoubleMember(members, "jitter", null);
+                final double timestampUs = stats.getTimestampUs();
+
+                if ("video".equals(mediaType) && bytes != null && timestampUs > newestVideoTimestampUs) {
+                    newestVideoTimestampUs = timestampUs;
+                    newestVideoBytes = bytes;
+                    newestVideoJitterSeconds = jitterSeconds;
+                }
+
+                if ("audio".equals(mediaType) && bytes != null && timestampUs > newestAudioTimestampUs) {
+                    newestAudioTimestampUs = timestampUs;
+                    newestAudioBytes = bytes;
+                    newestAudioJitterSeconds = jitterSeconds;
+                }
+            }
+
+            if ("candidate-pair".equals(statsType)) {
+                final String state = getStringMember(members, "state", "");
+                final boolean candidatePairSucceeded = "succeeded".equals(state);
+                if (candidatePairSucceeded && selectedRttSeconds == null) {
+                    selectedRttSeconds = getDoubleMember(members, "currentRoundTripTime", null);
+                    selectedLocalCandidateId = getStringMember(members, "localCandidateId", null);
+                    selectedRemoteCandidateId = getStringMember(members, "remoteCandidateId", null);
+                }
+            }
+        }
+
+        if (newestVideoBytes != null && newestVideoTimestampUs > 0d) {
+            bannerVideoRateKbps = computeRateKbps(newestVideoBytes, newestVideoTimestampUs, lastVideoBytes, lastVideoTimestampUs);
+            if (newestVideoJitterSeconds != null) {
+                bannerVideoJitterMs = formatMs(newestVideoJitterSeconds * 1000d);
+            }
+            lastVideoBytes = newestVideoBytes;
+            lastVideoTimestampUs = newestVideoTimestampUs;
+        }
+
+        if (newestAudioBytes != null && newestAudioTimestampUs > 0d) {
+            bannerAudioRateKbps = computeRateKbps(newestAudioBytes, newestAudioTimestampUs, lastAudioBytes, lastAudioTimestampUs);
+            if (newestAudioJitterSeconds != null) {
+                bannerAudioJitterMs = formatMs(newestAudioJitterSeconds * 1000d);
+            }
+            lastAudioBytes = newestAudioBytes;
+            lastAudioTimestampUs = newestAudioTimestampUs;
+        }
+
+        if (selectedRttSeconds != null) {
+            bannerLatencyMs = formatMs(selectedRttSeconds * 1000d);
+        }
+
+        String localCandidateType = null;
+        String remoteCandidateType = null;
+        String localCandidateUrl = null;
+
+        if (selectedLocalCandidateId != null && statsMap.containsKey(selectedLocalCandidateId)) {
+            final RTCStats localCandidate = statsMap.get(selectedLocalCandidateId);
+            if (localCandidate != null) {
+                final Map<String, Object> localMembers = localCandidate.getMembers();
+                bannerLocalAddress = getStringMember(localMembers, "ip",
+                        getStringMember(localMembers, "address", bannerLocalAddress));
+                localCandidateType = getStringMember(localMembers, "candidateType", null);
+                localCandidateUrl = getStringMember(localMembers, "url", null);
+            }
+        }
+
+        if (selectedRemoteCandidateId != null && statsMap.containsKey(selectedRemoteCandidateId)) {
+            final RTCStats remoteCandidate = statsMap.get(selectedRemoteCandidateId);
+            if (remoteCandidate != null) {
+                final Map<String, Object> remoteMembers = remoteCandidate.getMembers();
+                bannerRemoteAddress = getStringMember(remoteMembers, "ip",
+                        getStringMember(remoteMembers, "address", bannerRemoteAddress));
+                remoteCandidateType = getStringMember(remoteMembers, "candidateType", null);
+            }
+        }
+
+        bannerPathType = classifyPathType(localCandidateType, remoteCandidateType, localCandidateUrl);
+
+        renderStatsBanner();
+    }
+
+    private void renderStatsBanner() {
+        final String bannerText = ""
+				+ "\nMode: " + (master ? "MASTER" : "VIEWER")
+			 	+ "\nState: " + bannerConnectionState
+                + "\nRoute: " + bannerPathType
+				+ "\n"
+                + "\nLatency: " + bannerLatencyMs + " ms"
+                + "\nVideo Rate: " + bannerVideoRateKbps + " kbps | Video Jitter: " + bannerVideoJitterMs + " ms"
+                + "\nAudio Rate: " + bannerAudioRateKbps + " kbps | Audio Jitter: " + bannerAudioJitterMs + " ms"
+				+ "\n"
+                + "\nLocal IP: " + bannerLocalAddress + " (This device)"
+                + "\nRemote IP: " + bannerRemoteAddress + " (Peer device)";
+				
+        runOnUiThread(() -> {
+            if (webrtcStatsText != null) {
+                webrtcStatsText.setText(bannerText);
+            }
+        });
+    }
+
+    private String computeRateKbps(final long currentBytes, final double currentTimestampUs,
+                                   final long previousBytes, final double previousTimestampUs) {
+        if (previousBytes < 0 || previousTimestampUs <= 0d || currentTimestampUs <= previousTimestampUs) {
+            return "--";
+        }
+
+        final double deltaSeconds = (currentTimestampUs - previousTimestampUs) / 1_000_000d;
+        if (deltaSeconds <= 0d) {
+            return "--";
+        }
+
+        final long deltaBytes = currentBytes - previousBytes;
+        if (deltaBytes < 0L) {
+            return "--";
+        }
+
+        final double rateKbps = (deltaBytes * 8d) / deltaSeconds / 1000d;
+        return String.format(Locale.US, "%.0f", rateKbps);
+    }
+
+    private String formatMs(final double valueInMs) {
+        if (Double.isNaN(valueInMs) || Double.isInfinite(valueInMs) || valueInMs < 0d) {
+            return "--";
+        }
+        return String.format(Locale.US, "%.0f", valueInMs);
+    }
+
+    private String getStringMember(final Map<String, Object> members, final String key, final String fallbackValue) {
+        final Object value = members.get(key);
+        if (value == null) {
+            return fallbackValue;
+        }
+        return String.valueOf(value);
+    }
+
+    private Long getLongMember(final Map<String, Object> members, final String key, final Long fallbackValue) {
+        final Object value = members.get(key);
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        return fallbackValue;
+    }
+
+    private Double getDoubleMember(final Map<String, Object> members, final String key, final Double fallbackValue) {
+        final Object value = members.get(key);
+        if (value instanceof Number) {
+            return ((Number) value).doubleValue();
+        }
+        return fallbackValue;
+    }
+
+    private String classifyPathType(final String localCandidateType,
+                                    final String remoteCandidateType,
+                                    final String localCandidateUrl) {
+        final boolean relayInUse = "relay".equalsIgnoreCase(safeString(localCandidateType))
+                || "relay".equalsIgnoreCase(safeString(remoteCandidateType));
+
+        if (relayInUse) {
+            final String url = safeString(localCandidateUrl).toLowerCase(Locale.US);
+            if (url.contains("amazonaws.com") || url.contains("api.aws") || url.contains("kinesisvideo")) {
+                return "VIA TURN AWS";
+            }
+            return "VIA TURN";
+        }
+
+        final boolean isDirect = isDirectCandidateType(localCandidateType) || isDirectCandidateType(remoteCandidateType);
+        if (isDirect) {
+            return "REAL P2P";
+        }
+
+        return "UNDEFINED";
+    }
+
+    private boolean isDirectCandidateType(final String candidateType) {
+        final String normalized = safeString(candidateType).toLowerCase(Locale.US);
+        return "host".equals(normalized) || "srflx".equals(normalized) || "prflx".equals(normalized);
+    }
+
+    private String safeString(final String value) {
+        return value == null ? "" : value;
     }
 
     private Message createIceCandidateMessage(final IceCandidate iceCandidate) {
