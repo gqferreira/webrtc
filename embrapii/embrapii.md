@@ -4,11 +4,25 @@ WebRTC com rede 5G privativa, usando os serviços Cognito e Kinessis Video Strea
 
 # Introdução
 
-Desenvolvemos no Centro de Compentência do Open RAN do CPQD uma POC (proof of concept) para validar a transmissão de audio e vídeo em modo P2P (peer to peer) em uma rede 5G privativa com o objetivo de validar a viabilidade de dispositivos transmitirem audio e vídeo em tempo real sem sobrecarregar servidors centrais.
+Desenvolvemos no Centro de Compentência do Open RAN do CPQD uma POC (proof of concept) para validar a transmissão de audio e vídeo em modo P2P (peer to peer) em uma rede 5G Open RAN privativa com o objetivo de validar a viabilidade de dispositivos transmitirem audio e vídeo em tempo real sem sobrecarregar servidors centrais.
 
 Para isso usamos os recursos do "guarda-chuvas" de protocos do padrão WebRTC (Web Real-Time Communication) por ser consolidado e padronizado pela indústria.
 
 Para viabilizar a POC, usamos serviços da AWS (Amazon Web Services) como o Cognito para autenticação de usuários e o KVS (Amazon Kinesis Video Streams) para gerenciar as negociações de tráfego de audio e vídeo.
+
+# Arquitetura de Validação
+
+<div align="center">
+  <img src="arquitetura.png" alt="Arquitetura" width="500">
+</div>
+
+Para realizar a Prova de Conceito (PoC) de transmissão de áudio e vídeo em modo P2P, foi utilizada uma infraestrutura como mostrado na imagem acima e detalhada como segue:
+
+**Open RAN**: A infraestrutura de rádio de acesso foi implementada seguindo os padrões O-RAN, estruturada de forma modular por meio de suas unidades lógicas (O-CU, O-DU e O-RU). Essa arquitetura desagregada provê a conectividade sem fio privativa, garantindo a alta capacidade, flexibilidade e a baixa latência necessárias para suportar o tráfego contínuo de mídia em tempo real entre os terminais.
+
+**Dispositivos Clientes (UEs)**: Executados a partir de dois smartphones comerciais Android conectados à rede 5G privativa. Os dispositivos atuam como as pontas da comunicação (peers), executando a aplicação cliente responsável pela captura de áudio e vídeo, autenticação segura na nuvem e processamento dos protocolos de comunicação em tempo real.
+
+**Core 5G (5GC)**: O núcleo da rede celular atua no gerenciamento da mobilidade, segurança e roteamento de pacotes. O Plano de Controle (composto por AMF, SMF, UDM, AUSF e PCF) garante o registro dos UEs e a aplicação das políticas de rede. A UPF (User Plane Function) atua como a âncora de dados, roteando o tráfego de sinalização em direção à internet (para alcançar a AWS) e facilitando o caminho de dados de usuário, garantindo que o fluxo de mídia (áudio e vídeo) ocorra diretamente entre os UEs em modo P2P, minimizando saltos e reduzindo o atraso na comunicação.
 
 # Fundamentação sobre o WebRTC
 
@@ -63,7 +77,7 @@ A partir do momento que o app Android se autentica, ele chama as APIs do KVS par
 O fluxo completo da POC pode ser observado na imagem abaixo:
 
 <div align="center">
-  <img src="kvs.png" alt="Texto Alternativo" width="450">
+  <img src="kvs.png" alt="KVS" width="500">
 </div>
 
 - 1. Tanto o Master quanto o Viewer iniciam o aplicativo e se comunicam com o Amazon Cognito User Pool e Identity Pool para validar suas credenciais de login (ou faz o self-registration).
@@ -74,10 +88,10 @@ O fluxo completo da POC pode ser observado na imagem abaixo:
 - 6. Caso não seja possível usar os IPs públicos, o KVS oferece o servidor TURN para intermediar o tráfego.
 
 # Conclusão
-A integração do WebRTC com redes 5G Privativas e os serviços de infraestrutura gerenciada do Amazon KVS e Amazon Cognito viabiliza soluções tecnológicas críticas que antes exigiam grandes investimentos em infraestrutura de TI física. O teste prático em laboratório comprova que, com a configuração correta de redes e políticas de acesso na nuvem, o WebRTC é capaz de autodetectar o menor caminho físico, permitindo a transição segura, automatizada e performática de transmissões locais para conexões mundiais.
+Como mostrado na imagem abaixo, foi possível estabelecer uma conexão P2P entre dois dispositivos conectados na rede 5G Open RAN privativa. O mesmo resultado foi alcançado conectando um dos dispositivos à rede Wi-Fi da EXCCON e o outro à rede 5G Open RAN privativa. Contudo, não foi possível estabelecer uma conexão P2P quando um dos dispositivos foi conectado à rede pública. Nesse caso, a conexão foi estabelecida usando o AWS TURN. A razão da falha é que a interface N6 do core 5G está conectada à rede da EXCCON, que bloqueia conexões P2P com dispositivos externos por motivos de segurança. Portanto, será necessário avaliar alternativas para casos de uso que exijam a comunicação entre um dispositivo na rede pública e outro na rede 5G Open RAN privativa.
 
 <div align="center">
-  <img src="demo.jpg" alt="Texto Alternativo" width="600">
+  <img src="demo.jpg" alt="demonstração" width="550">
 </div>
 
 # Referencias bibliográficas
