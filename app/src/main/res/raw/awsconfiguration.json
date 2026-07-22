@@ -1,0 +1,22 @@
+{
+  "Version": "1.0",
+  "CredentialsProvider": {
+    "CognitoIdentity": {
+      "Default": {
+        "PoolId": "sa-east-1:8fe5f036-6a98-4698-b7e1-035e3626002e",
+        "Region": "sa-east-1"
+      }
+    }
+  },
+  "IdentityManager": {
+    "Default": {}
+  },
+  "CognitoUserPool": {
+    "Default": {
+      "AppClientId": "5ja428nbomvdj161da5jf1avf4",
+      "PoolId": "sa-east-1_NN1TYbEPf",
+      "Region": "sa-east-1"
+    }
+  }
+}
+

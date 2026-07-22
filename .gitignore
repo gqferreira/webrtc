@@ -62,5 +62,5 @@ Thumbs.db
 
 
 app/libs/libwebrtc-*
-app/src/main/res/raw/awsconfiguration.json
+#app/src/main/res/raw/awsconfiguration.json
 app/build
