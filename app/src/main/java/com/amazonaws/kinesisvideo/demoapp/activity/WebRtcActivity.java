@@ -25,6 +25,7 @@ import android.content.pm.PackageManager;
 import android.graphics.BitmapFactory;
 import android.media.AudioManager;
 import android.os.Bundle;
+import android.net.Uri;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -88,11 +89,17 @@ import org.webrtc.VideoDecoderFactory;
 import org.webrtc.VideoEncoderFactory;
 import org.webrtc.VideoSource;
 import org.webrtc.VideoTrack;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.webrtc.audio.JavaAudioDeviceModule;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
@@ -106,6 +113,7 @@ import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 public class WebRtcActivity extends AppCompatActivity {
@@ -156,6 +164,7 @@ public class WebRtcActivity extends AppCompatActivity {
     private EditText dataChannelText = null;
     private Button sendDataChannelButton = null;
     private TextView webrtcStatsText = null;
+    private Button startStatsButton = null;
 
     private volatile String bannerConnectionState = "INITIALIZING";
     private volatile String bannerLatencyMs = "--";
@@ -166,11 +175,24 @@ public class WebRtcActivity extends AppCompatActivity {
     private volatile String bannerLocalAddress = "--";
     private volatile String bannerRemoteAddress = "--";
     private volatile String bannerPathType = "UNDEFINED";
+    private PeerConnection.IceConnectionState currentIceConnectionState = PeerConnection.IceConnectionState.NEW;
 
     private double lastVideoTimestampUs = -1d;
     private long lastVideoBytes = -1L;
     private double lastAudioTimestampUs = -1d;
     private long lastAudioBytes = -1L;
+
+    private JSONArray manualStatsJson = null;
+    private long manualStatsStartTimeMs = 0L;
+    private long manualLastVideoBytes = -1L;
+    private double manualLastVideoTimestampUs = -1d;
+    private long manualLastAudioBytes = -1L;
+    private double manualLastAudioTimestampUs = -1d;
+    private double manualLastLatencyMs = -1d;
+    private long manualBasePacketsLost = -1L;
+    private long manualBasePacketsReceived = -1L;
+    private long manualBasePacketsSent = -1L;
+    private ScheduledFuture<?> manualStatsStopFuture = null;
 
     private String mChannelArn;
     private String mClientId;
@@ -190,6 +212,9 @@ public class WebRtcActivity extends AppCompatActivity {
      * Prints WebRTC stats to the debug console every so often.
      */
     private final ScheduledExecutorService printStatsExecutor = Executors.newSingleThreadScheduledExecutor();
+    private final ScheduledExecutorService manualStatsExecutor = Executors.newSingleThreadScheduledExecutor();
+    private ScheduledFuture<?> manualStatsFuture = null;
+    private volatile boolean manualStatsCollecting = false;
 
     /**
      * Mapping of established peer connections to the peer's sender id. In other words, if an SDP
@@ -508,6 +533,7 @@ public class WebRtcActivity extends AppCompatActivity {
     protected void onDestroy() {
         Thread.setDefaultUncaughtExceptionHandler(null);
         printStatsExecutor.shutdownNow();
+        manualStatsExecutor.shutdownNow();
 
         if (audioManager != null) {
             audioManager.setMode(originalAudioMode);
@@ -732,6 +758,13 @@ public class WebRtcActivity extends AppCompatActivity {
         webrtcStatsText = findViewById(R.id.webrtc_stats_text);
         renderStatsBanner();
 
+        startStatsButton = findViewById(R.id.start_stats_button);
+        if (startStatsButton != null) {
+            startStatsButton.setVisibility(View.GONE);
+            startStatsButton.setOnClickListener(v -> startManualStatsCollection());
+        }
+        updateManualStatsButtonState();
+
         dataChannelText = findViewById(R.id.data_channel_text);
         sendDataChannelButton = findViewById(R.id.send_data_channel_text);
         // Disable data channel functionality when WebRTC Storage Session is enabled
@@ -907,7 +940,9 @@ public class WebRtcActivity extends AppCompatActivity {
                 bannerConnectionState = state.name();
                 break;
         }
+        currentIceConnectionState = state;
         renderStatsBanner();
+        updateManualStatsButtonState();
     }
 
     private void updateBannerStats(final Map<String, RTCStats> statsMap) {
@@ -1048,6 +1083,292 @@ public class WebRtcActivity extends AppCompatActivity {
 
         final double rateKbps = (deltaBytes * 8d) / deltaSeconds / 1000d;
         return String.format(Locale.US, "%.0f", rateKbps);
+    }
+
+    private static final long MANUAL_STATS_DURATION_MS = TimeUnit.MINUTES.toMillis(20);
+
+    private void startManualStatsCollection() {
+        if (manualStatsCollecting) {
+            return;
+        }
+        manualStatsCollecting = true;
+        manualStatsJson = new JSONArray();
+        manualStatsStartTimeMs = System.currentTimeMillis();
+        manualLastVideoBytes = -1L;
+        manualLastVideoTimestampUs = -1d;
+        manualLastAudioBytes = -1L;
+        manualLastAudioTimestampUs = -1d;
+        manualLastLatencyMs = -1d;
+        manualBasePacketsLost = -1L;
+        manualBasePacketsReceived = -1L;
+        manualBasePacketsSent = -1L;
+        updateManualStatsButtonState();
+
+        if (manualStatsFuture != null) {
+            manualStatsFuture.cancel(true);
+        }
+        if (manualStatsStopFuture != null) {
+            manualStatsStopFuture.cancel(true);
+        }
+
+        manualStatsFuture = manualStatsExecutor.scheduleAtFixedRate(() -> {
+            if (!manualStatsCollecting || localPeer == null) {
+                return;
+            }
+            final long elapsedMs = System.currentTimeMillis() - manualStatsStartTimeMs;
+            final long remainingSeconds = Math.max(0L, (MANUAL_STATS_DURATION_MS - elapsedMs + 999L) / 1000L);
+            runOnUiThread(() -> {
+                if (startStatsButton != null) {
+                    startStatsButton.setText("Coletando... " + remainingSeconds + "s");
+                }
+            });
+
+            localPeer.getStats(rtcStatsReport -> {
+                final Map<String, RTCStats> statsMap = rtcStatsReport.getStatsMap();
+                final JSONObject sample = buildManualStatsSample(statsMap);
+                if (sample != null) {
+                    synchronized (WebRtcActivity.this) {
+                        if (manualStatsJson != null) {
+                            manualStatsJson.put(sample);
+                        }
+                    }
+                }
+            });
+        }, 0, 100, TimeUnit.MILLISECONDS);
+
+        manualStatsStopFuture = manualStatsExecutor.schedule(() -> {
+            finishManualStatsCollection();
+        }, MANUAL_STATS_DURATION_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private void finishManualStatsCollection() {
+        manualStatsCollecting = false;
+        if (manualStatsFuture != null) {
+            manualStatsFuture.cancel(true);
+            manualStatsFuture = null;
+        }
+        if (manualStatsStopFuture != null) {
+            manualStatsStopFuture.cancel(true);
+            manualStatsStopFuture = null;
+        }
+
+        runOnUiThread(() -> {
+            if (startStatsButton != null) {
+                startStatsButton.setText("Iniciar coleta de estatísticas");
+                startStatsButton.setEnabled(false);
+            }
+        });
+        
+        stopWebRtcTransmission();
+        promptSaveStatsFile();
+    }
+
+    private void stopWebRtcTransmission() {
+        if (videoCapturer != null) {
+            try {
+                videoCapturer.stopCapture();
+            } catch (InterruptedException e) {
+                Log.e(TAG, "Failed to stop webrtc video capture. ", e);
+            }
+        }
+
+        if (client != null) {
+            client.disconnect();
+        }
+    }
+
+    private void promptSaveStatsFile() {
+        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        final String fileName = "webrtc_stats_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".json";
+        intent.putExtra(Intent.EXTRA_TITLE, fileName);
+        startActivityForResult(intent, 1001);
+    }
+
+    private void saveStatsJsonToUri(final Uri uri) {
+        if (uri == null || manualStatsJson == null) {
+            runOnUiThread(() -> Toast.makeText(this, "Nenhum dado de análise disponível para salvar.", Toast.LENGTH_LONG).show());
+            updateManualStatsButtonState();
+            return;
+        }
+
+        try (OutputStream outputStream = getContentResolver().openOutputStream(uri)) {
+            if (outputStream == null) {
+                throw new IOException("Não foi possível abrir o arquivo para escrita.");
+            }
+            outputStream.write(manualStatsJson.toString(2).getBytes(Charset.forName("UTF-8")));
+            outputStream.flush();
+            runOnUiThread(() -> {
+                Toast.makeText(this, "Análise salva com sucesso.", Toast.LENGTH_LONG).show();
+                finish();
+            });
+            return;
+        } catch (IOException | JSONException ex) {
+            Log.e(TAG, "Erro ao salvar arquivo de análise", ex);
+            runOnUiThread(() -> Toast.makeText(this, "Erro ao salvar arquivo: " + ex.getMessage(), Toast.LENGTH_LONG).show());
+        } finally {
+            updateManualStatsButtonState();
+        }
+    }
+
+    private JSONObject buildManualStatsSample(final Map<String, RTCStats> statsMap) {
+        if (statsMap == null) {
+            return null;
+        }
+
+        double latencyMs = -1d;
+        double jitterMs = -1d;
+        double jitterAudioMs = -1d;
+        double jitterVideoMs = -1d;
+        long totalPacketsLost = 0L;
+        long totalPacketsReceived = 0L;
+        long totalPacketsSent = 0L;
+        long currentVideoBytes = -1L;
+        double currentVideoTimestampUs = -1d;
+        long currentAudioBytes = -1L;
+        double currentAudioTimestampUs = -1d;
+
+        for (Map.Entry<String, RTCStats> entry : statsMap.entrySet()) {
+            final RTCStats stats = entry.getValue();
+            final Map<String, Object> members = stats.getMembers();
+            final String statsType = stats.getType();
+
+            if ("candidate-pair".equals(statsType)) {
+                final String state = getStringMember(members, "state", "");
+                if ("succeeded".equalsIgnoreCase(state) && latencyMs < 0d) {
+                    final Double rttSeconds = getDoubleMember(members, "currentRoundTripTime", null);
+                    if (rttSeconds != null) {
+                        latencyMs = rttSeconds * 1000d;
+                    }
+                }
+            }
+
+            if ("inbound-rtp".equals(statsType) || "outbound-rtp".equals(statsType)) {
+                final String mediaType = getStringMember(members, "kind", getStringMember(members, "mediaType", ""));
+                final Long bytes = getLongMember(members, "bytesReceived", getLongMember(members, "bytesSent", null));
+                final Double jitterSeconds = getDoubleMember(members, "jitter", null);
+                final Long lost = getLongMember(members, "packetsLost", 0L);
+                final Long received = getLongMember(members, "packetsReceived", 0L);
+                final Long sent = getLongMember(members, "packetsSent", 0L);
+                final double timestampUs = stats.getTimestampUs();
+
+                if ("video".equalsIgnoreCase(mediaType)) {
+                    if (bytes != null && timestampUs > currentVideoTimestampUs) {
+                        currentVideoTimestampUs = timestampUs;
+                        currentVideoBytes = bytes;
+                    }
+                    if (jitterSeconds != null && jitterSeconds >= 0d) {
+                        jitterVideoMs = jitterSeconds * 1000d;
+                    }
+                } else if ("audio".equalsIgnoreCase(mediaType)) {
+                    if (bytes != null && timestampUs > currentAudioTimestampUs) {
+                        currentAudioTimestampUs = timestampUs;
+                        currentAudioBytes = bytes;
+                    }
+                    if (jitterSeconds != null && jitterSeconds >= 0d) {
+                        jitterAudioMs = jitterSeconds * 1000d;
+                    }
+                }
+
+                if (jitterMs < 0d && jitterSeconds != null && jitterSeconds >= 0d) {
+                    jitterMs = jitterSeconds * 1000d;
+                }
+
+                totalPacketsLost += lost;
+                totalPacketsReceived += received;
+                totalPacketsSent += sent;
+            }
+        }
+
+        if (manualBasePacketsLost < 0L) {
+            manualBasePacketsLost = totalPacketsLost;
+        }
+        if (manualBasePacketsReceived < 0L) {
+            manualBasePacketsReceived = totalPacketsReceived;
+        }
+        if (manualBasePacketsSent < 0L) {
+            manualBasePacketsSent = totalPacketsSent;
+        }
+
+        if (latencyMs >= 0d) {
+            manualLastLatencyMs = latencyMs;
+        }
+
+        final long packetsLost = Math.max(0L, totalPacketsLost - manualBasePacketsLost);
+        final long packetsReceived = Math.max(0L, totalPacketsReceived - manualBasePacketsReceived);
+        final long packetsSent = Math.max(0L, totalPacketsSent - manualBasePacketsSent);
+
+        final double bitrateVideoKbps = (currentVideoBytes >= 0 && manualLastVideoTimestampUs > 0d && currentVideoTimestampUs > manualLastVideoTimestampUs)
+                ? (currentVideoBytes - manualLastVideoBytes) * 8d / ((currentVideoTimestampUs - manualLastVideoTimestampUs) / 1_000_000d) / 1000d
+                : -1d;
+        final double bitrateAudioKbps = (currentAudioBytes >= 0 && manualLastAudioTimestampUs > 0d && currentAudioTimestampUs > manualLastAudioTimestampUs)
+                ? (currentAudioBytes - manualLastAudioBytes) * 8d / ((currentAudioTimestampUs - manualLastAudioTimestampUs) / 1_000_000d) / 1000d
+                : -1d;
+
+        if (currentVideoBytes >= 0) {
+            manualLastVideoBytes = currentVideoBytes;
+            manualLastVideoTimestampUs = currentVideoTimestampUs;
+        }
+        if (currentAudioBytes >= 0) {
+            manualLastAudioBytes = currentAudioBytes;
+            manualLastAudioTimestampUs = currentAudioTimestampUs;
+        }
+
+        final JSONObject sample = new JSONObject();
+        try {
+            sample.put("timestampMs", System.currentTimeMillis());
+            sample.put("latencyMs", latencyMs >= 0d ? latencyMs : manualLastLatencyMs >= 0d ? manualLastLatencyMs : 0d);
+            sample.put("jitterMs", jitterMs >= 0d ? jitterMs : JSONObject.NULL);
+            sample.put("jitterAudioMs", jitterAudioMs >= 0d ? jitterAudioMs : JSONObject.NULL);
+            sample.put("jitterVideoMs", jitterVideoMs >= 0d ? jitterVideoMs : JSONObject.NULL);
+            sample.put("bitrateKbps", bitrateVideoKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateVideoKbps) : bitrateAudioKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateAudioKbps) : JSONObject.NULL);
+            sample.put("bitrateAudioKbps", bitrateAudioKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateAudioKbps) : JSONObject.NULL);
+            sample.put("bitrateVideoKbps", bitrateVideoKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateVideoKbps) : JSONObject.NULL);
+            sample.put("packetsLost", packetsLost);
+            sample.put("packetsReceived", packetsReceived);
+            sample.put("packetsSent", packetsSent);
+        } catch (JSONException ex) {
+            Log.e(TAG, "Erro ao construir amostra de métricas", ex);
+            return null;
+        }
+
+        return sample;
+    }
+
+    private void updateManualStatsButtonState() {
+        runOnUiThread(() -> {
+            if (startStatsButton == null) {
+                return;
+            }
+            if (manualStatsCollecting) {
+                startStatsButton.setVisibility(View.VISIBLE);
+                startStatsButton.setEnabled(false);
+                startStatsButton.setText("Coletando...");
+                return;
+            }
+
+            if (currentIceConnectionState == PeerConnection.IceConnectionState.CONNECTED || currentIceConnectionState == PeerConnection.IceConnectionState.COMPLETED) {
+                startStatsButton.setVisibility(View.VISIBLE);
+                startStatsButton.setEnabled(true);
+                startStatsButton.setText("Iniciar coleta de estatísticas");
+            } else {
+                startStatsButton.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 1001) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                saveStatsJsonToUri(data.getData());
+            } else {
+                runOnUiThread(() -> Toast.makeText(this, "Salvamento cancelado.", Toast.LENGTH_SHORT).show());
+                updateManualStatsButtonState();
+            }
+        }
     }
 
     private String formatMs(final double valueInMs) {

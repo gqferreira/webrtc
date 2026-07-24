@@ -45,6 +45,14 @@
                 android:textSize="14sp"
                 android:typeface="monospace"
                 tools:ignore="HardcodedText" />
+            <Button
+                android:id="@+id/start_stats_button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Iniciar coleta de estatísticas"
+                android:visibility="gone"
+                android:layout_marginTop="8dp"
+                tools:ignore="HardcodedText" />
         </LinearLayout>
     </FrameLayout>
 

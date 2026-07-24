@@ -90,4 +90,4 @@ Senhas
 6) [CONFIRMADO	] 5G público 	<--> 4G público 	=> P2P 		(celular da minha esposa (ou tablet com 5G roteado do iPhone) e o meu celular no 4G)
 7) [CONFIRMADO	] 4G público 	<--> WiFi-CPQD 		=> TURN 	(meu celular no 4G e o meu tablet no WiFi)
 
-package:com.amazonaws.kinesisvideo.webrtc_sdk_android (tag:rtc OR tag:WebRTC OR tag:transport_feedback_adapter.cc OR tag:P2P)
+Mudei a estrutura do json, não tenho mais o connectionState, elapsedMs e packetLossPercent (agora o javascript precisa calcular essa porcentagem). Além disso, os contadores sempre começam zerados no começo da análise.

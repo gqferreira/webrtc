@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Dashboard local para análise de estatísticas WebRTC em arquivos JSON." />
+  <title>WebRTC Stats Dashboard</title>
+  <link rel="stylesheet" href="styles.css?v=1.3.0" />
+</head>
+<body>
+  <main class="container">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Analisador local de JSON</p>
+        <h1>WebRTC Stats Dashboard</h1>
+        <p class="subtitle">
+          Selecione um arquivo JSON para visualizar as séries temporais, médias e totais.
+          O tempo decorrido e a perda de pacotes na recepção são calculados no navegador, sem envio do arquivo para servidores.
+        </p>
+      </div>
+
+      <label class="file-picker">
+        <span>Selecionar arquivo JSON</span>
+        <input id="fileInput" type="file" accept="application/json,.json" />
+      </label>
+    </header>
+
+    <section id="status" class="status" aria-live="polite">
+      Nenhum arquivo carregado.
+    </section>
+
+    <section id="summarySection" class="section hidden">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Resumo</p>
+          <h2>Resumo dos indicadores</h2>
+        </div>
+        <div id="fileInfo" class="file-info"></div>
+      </div>
+
+      <div id="summaryGrid" class="summary-grid"></div>
+    </section>
+
+    <section id="chartSection" class="section hidden">
+      <div class="section-heading chart-heading">
+        <div>
+          <p class="eyebrow">Série temporal</p>
+          <h2 id="chartTitle">Latência e jitter</h2>
+        </div>
+        <div id="metricTabs" class="tabs" role="tablist" aria-label="Grupo de indicadores"></div>
+      </div>
+
+      <div class="chart-card">
+        <div id="legend" class="legend"></div>
+        <div class="canvas-wrap">
+          <canvas id="statsChart" aria-label="Gráfico dos indicadores WebRTC"></canvas>
+          <div id="tooltip" class="tooltip hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="errorBox" class="error hidden" role="alert"></section>
+  </main>
+
+  <script src="app.js?v=1.3.1"></script>
+</body>
+</html>
