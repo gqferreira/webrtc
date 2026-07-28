@@ -121,9 +121,15 @@ public class WebRtcActivity extends AppCompatActivity {
     private static final String AudioTrackID = "KvsAudioTrack";
     private static final String VideoTrackID = "KvsVideoTrack";
     private static final String LOCAL_MEDIA_STREAM_LABEL = "KvsLocalMediaStream";
-    private static final int VIDEO_SIZE_WIDTH = 400;
-    private static final int VIDEO_SIZE_HEIGHT = 300;
-    private static final int VIDEO_FPS = 30;
+
+    private static final int VIDEO_SIZE_WIDTH = 1800;
+    private static final int VIDEO_SIZE_HEIGHT = 3200;
+    private static final int VIDEO_FPS = 60;
+
+    // private static final int VIDEO_SIZE_WIDTH = 400;
+    // private static final int VIDEO_SIZE_HEIGHT = 300;
+    // private static final int VIDEO_FPS = 30;
+
     private static final String CHANNEL_ID = "WebRtcDataChannel";
     private static final boolean ENABLE_INTEL_VP8_ENCODER = true;
     private static final boolean ENABLE_H264_HIGH_PROFILE = true;
@@ -707,9 +713,9 @@ public class WebRtcActivity extends AppCompatActivity {
         // Enable Google WebRTC debug logs
         Logging.enableLogToDebugOutput(Logging.Severity.LS_INFO);
 
-        // Check if we should create video track based on user preference and session type
-        boolean shouldCreateVideo = isVideoSent && !isStorageViewer();
-        
+        // Create local media only for masters that are allowed to transmit
+        boolean shouldCreateVideo = isVideoSent && !isStorageViewer() && master;
+
         if (shouldCreateVideo) {
             videoCapturer = createVideoCapturer();
 
@@ -729,18 +735,18 @@ public class WebRtcActivity extends AppCompatActivity {
             videoCapturer.startCapture(VIDEO_SIZE_WIDTH, VIDEO_SIZE_HEIGHT, VIDEO_FPS);
             localVideoTrack.setEnabled(true);
         } else {
-            Log.d(TAG, "Storage session viewer - skipping video track creation");
+            Log.d(TAG, master ? "Viewer role detected - skipping local video track creation" : "Storage session viewer - skipping video track creation");
             // Still initialize local view for UI consistency
             localView = findViewById(R.id.local_view);
             localView.init(rootEglBase.getEglBaseContext(), null);
         }
 
-        // Hide local view if not sending video
-        if (!isVideoSent) {
+        // Hide local view when the peer is not transmitting media
+        if (!master || !isVideoSent) {
             localView.setVisibility(View.GONE);
         }
 
-        if (isAudioSent) {
+        if (master && isAudioSent) {
             AudioSource audioSource = peerConnectionFactory.createAudioSource(new MediaConstraints());
             localAudioTrack = peerConnectionFactory.createAudioTrack(AudioTrackID, audioSource);
             localAudioTrack.setEnabled(true);
@@ -754,6 +760,7 @@ public class WebRtcActivity extends AppCompatActivity {
 
         remoteView = findViewById(R.id.remote_view);
         remoteView.init(rootEglBase.getEglBaseContext(), null);
+        remoteView.setVisibility(master ? View.GONE : View.VISIBLE);
 
         webrtcStatsText = findViewById(R.id.webrtc_stats_text);
         renderStatsBanner();
@@ -836,8 +843,12 @@ public class WebRtcActivity extends AppCompatActivity {
             public void onAddStream(final MediaStream mediaStream) {
 
                 super.onAddStream(mediaStream);
-                Log.d(TAG, "Adding remote video stream (and audio) to the view");
-                addRemoteStreamToVideoView(mediaStream);
+                if (!master) {
+                    Log.d(TAG, "Adding remote video stream (and audio) to the view");
+                    addRemoteStreamToVideoView(mediaStream);
+                } else {
+                    Log.d(TAG, "Master role detected - skipping remote stream rendering");
+                }
             }
 
             @Override
@@ -1085,7 +1096,7 @@ public class WebRtcActivity extends AppCompatActivity {
         return String.format(Locale.US, "%.0f", rateKbps);
     }
 
-    private static final long MANUAL_STATS_DURATION_MS = TimeUnit.MINUTES.toMillis(20);
+    private static final long MANUAL_STATS_DURATION_MS = TimeUnit.MINUTES.toMillis(5);
 
     private void startManualStatsCollection() {
         if (manualStatsCollecting) {
@@ -1458,15 +1469,15 @@ public class WebRtcActivity extends AppCompatActivity {
 
         final MediaStream stream = peerConnectionFactory.createLocalMediaStream(LOCAL_MEDIA_STREAM_LABEL);
 
-        // Only add video track if it was created (not for storage session viewers)
-        if (localVideoTrack != null) {
+        // Only add local media for masters that are allowed to transmit
+        if (master && localVideoTrack != null) {
             if (!stream.addTrack(localVideoTrack)) {
                 Log.e(TAG, "Add video track failed");
             }
             localPeer.addTrack(stream.videoTracks.get(0), Collections.singletonList(stream.getId()));
         }
 
-        if (isAudioSent) {
+        if (master && isAudioSent && localAudioTrack != null) {
             if (!stream.addTrack(localAudioTrack)) {
                 Log.e(TAG, "Add audio track failed");
             }
