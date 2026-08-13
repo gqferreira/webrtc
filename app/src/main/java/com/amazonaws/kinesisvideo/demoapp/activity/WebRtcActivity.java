@@ -26,6 +26,10 @@ import android.graphics.BitmapFactory;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.net.Uri;
+import android.content.ContentValues;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -94,6 +98,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.webrtc.audio.JavaAudioDeviceModule;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URI;
@@ -1096,7 +1102,7 @@ public class WebRtcActivity extends AppCompatActivity {
         return String.format(Locale.US, "%.0f", rateKbps);
     }
 
-    private static final long MANUAL_STATS_DURATION_MS = TimeUnit.MINUTES.toMillis(5);
+    private static final long MANUAL_STATS_DURATION_MS = TimeUnit.MINUTES.toMillis(10);
 
     private void startManualStatsCollection() {
         if (manualStatsCollecting) {
@@ -1171,7 +1177,7 @@ public class WebRtcActivity extends AppCompatActivity {
         });
         
         stopWebRtcTransmission();
-        promptSaveStatsFile();
+        saveStatsJsonToDocuments();
     }
 
     private void stopWebRtcTransmission() {
@@ -1188,13 +1194,87 @@ public class WebRtcActivity extends AppCompatActivity {
         }
     }
 
-    private void promptSaveStatsFile() {
-        final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
+    private void saveStatsJsonToDocuments() {
+        if (manualStatsJson == null) {
+            runOnUiThread(() -> Toast.makeText(this, "Nenhum dado de análise disponível para salvar.", Toast.LENGTH_LONG).show());
+            updateManualStatsButtonState();
+            return;
+        }
+
         final String fileName = "webrtc_stats_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".json";
-        intent.putExtra(Intent.EXTRA_TITLE, fileName);
-        startActivityForResult(intent, 1001);
+        final String savedPath = "Downloads/" + fileName;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            final ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+            final Uri itemUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+
+            if (itemUri == null) {
+                runOnUiThread(() -> Toast.makeText(this, "Não foi possível criar o arquivo em Downloads.", Toast.LENGTH_LONG).show());
+                updateManualStatsButtonState();
+                return;
+            }
+
+            try (OutputStream outputStream = getContentResolver().openOutputStream(itemUri)) {
+                if (outputStream == null) {
+                    throw new IOException("Não foi possível abrir o arquivo para escrita.");
+                }
+                outputStream.write(manualStatsJson.toString(2).getBytes(Charset.forName("UTF-8")));
+                outputStream.flush();
+                values.clear();
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(itemUri, values, null, null);
+                runOnUiThread(() -> {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Arquivo salvo")
+                            .setMessage("Arquivo salvo em: " + savedPath)
+                            .setPositiveButton("OK", (dialog, which) -> finish())
+                            .show();
+                });
+                return;
+            } catch (IOException | JSONException ex) {
+                Log.e(TAG, "Erro ao salvar arquivo de análise", ex);
+                runOnUiThread(() -> Toast.makeText(this, "Erro ao salvar arquivo: " + ex.getMessage(), Toast.LENGTH_LONG).show());
+                updateManualStatsButtonState();
+                return;
+            }
+        }
+
+        final File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        if (downloadsDir == null) {
+            runOnUiThread(() -> Toast.makeText(this, "Não foi possível acessar a pasta Downloads.", Toast.LENGTH_LONG).show());
+            updateManualStatsButtonState();
+            return;
+        }
+
+        if (!downloadsDir.exists() && !downloadsDir.mkdirs()) {
+            runOnUiThread(() -> Toast.makeText(this, "Não foi possível criar a pasta Downloads.", Toast.LENGTH_LONG).show());
+            updateManualStatsButtonState();
+            return;
+        }
+
+        final File outputFile = new File(downloadsDir, fileName);
+        try (FileOutputStream outputStream = new FileOutputStream(outputFile)) {
+            outputStream.write(manualStatsJson.toString(2).getBytes(Charset.forName("UTF-8")));
+            outputStream.flush();
+            runOnUiThread(() -> {
+                new AlertDialog.Builder(this)
+                        .setTitle("Arquivo salvo")
+                        .setMessage("Arquivo salvo em: " + outputFile.getAbsolutePath())
+                        .setPositiveButton("OK", (dialog, which) -> finish())
+                        .show();
+            });
+            return;
+        } catch (IOException | JSONException ex) {
+            Log.e(TAG, "Erro ao salvar arquivo de análise", ex);
+            runOnUiThread(() -> Toast.makeText(this, "Erro ao salvar arquivo: " + ex.getMessage(), Toast.LENGTH_LONG).show());
+        } finally {
+            updateManualStatsButtonState();
+        }
     }
 
     private void saveStatsJsonToUri(final Uri uri) {
