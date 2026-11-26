@@ -23,6 +23,9 @@ Cada registro deve utilizar `timestampMs` como referência temporal e pode conte
 - `packetsSent`
 - `bitrateAudioKbps`
 - `bitrateVideoKbps`
+- `videoWidth`
+- `videoHeight`
+- `videoFps`
 
 Os campos `connectionState`, `elapsedMs` e `packetLossPercent` não são necessários. Campos adicionais são ignorados.
 

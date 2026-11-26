@@ -10,7 +10,10 @@
     packetsReceived: { label: 'Pacotes recebidos', unit: '', decimals: 0 },
     packetsSent: { label: 'Pacotes enviados', unit: '', decimals: 0 },
     bitrateAudioKbps: { label: 'Bitrate de áudio', unit: 'kbps', decimals: 2 },
-    bitrateVideoKbps: { label: 'Bitrate de vídeo', unit: 'kbps', decimals: 2 }
+    bitrateVideoKbps: { label: 'Bitrate de vídeo', unit: 'kbps', decimals: 2 },
+    videoWidth: { label: 'Largura do vídeo', unit: 'px', decimals: 0 },
+    videoHeight: { label: 'Altura do vídeo', unit: 'px', decimals: 0 },
+    videoFps: { label: 'FPS do vídeo', unit: 'fps', decimals: 2 }
   };
 
   const SOURCE_METRIC_KEYS = [
@@ -21,7 +24,10 @@
     'packetsReceived',
     'packetsSent',
     'bitrateAudioKbps',
-    'bitrateVideoKbps'
+    'bitrateVideoKbps',
+    'videoWidth',
+    'videoHeight',
+    'videoFps'
   ];
 
   const AVERAGE_KEYS = [
@@ -29,7 +35,8 @@
     'jitterAudioMs',
     'jitterVideoMs',
     'bitrateAudioKbps',
-    'bitrateVideoKbps'
+    'bitrateVideoKbps',
+    'videoFps'
   ];
 
   const TOTAL_KEYS = ['packetsLost', 'packetsReceived', 'packetsSent'];
@@ -39,6 +46,8 @@
     'jitterAudioMs',
     'jitterVideoMs',
     'packetLossPercent',
+    'videoResolution',
+    'videoFps',
 	'bitrateAudioKbps',
     'bitrateVideoKbps',
     'packetsLost',
@@ -65,6 +74,12 @@
       title: 'Bitrate de áudio e vídeo',
       label: 'Bitrate',
       keys: ['bitrateAudioKbps', 'bitrateVideoKbps']
+    },
+    {
+      id: 'video',
+      title: 'Métricas de vídeo',
+      label: 'Vídeo',
+      keys: ['videoWidth', 'videoHeight', 'videoFps']
     }
   ];
 
@@ -158,6 +173,20 @@
           row[key] = toNumber(item[key]);
         });
 
+        // Compatibilidade com arquivos antigos que usavam fps ou videoResolution.
+        if (!Number.isFinite(row.videoFps)) {
+          row.videoFps = toNumber(item.videoFps ?? item.fps);
+        }
+        if (!Number.isFinite(row.videoWidth) || !Number.isFinite(row.videoHeight)) {
+          const resolution = typeof item.videoResolution === 'string'
+            ? item.videoResolution.trim().match(/^(\d+)\s*[xX]\s*(\d+)$/)
+            : null;
+          if (resolution) {
+            if (!Number.isFinite(row.videoWidth)) row.videoWidth = Number(resolution[1]);
+            if (!Number.isFinite(row.videoHeight)) row.videoHeight = Number(resolution[2]);
+          }
+        }
+
         return row;
       });
 
@@ -243,6 +272,15 @@
         });
       }
 
+      if (key === 'videoResolution') {
+        const resolution = getFinalResolution(rows);
+        return metricCard({
+          name: 'Resolução final do vídeo',
+          value: resolution || 'N/D',
+          note: 'Últimos valores válidos de largura e altura.'
+        });
+      }
+
       return '';
     });
 
@@ -285,6 +323,17 @@
       }
     }
 
+    return null;
+  }
+
+  function getFinalResolution(data) {
+    for (let index = data.length - 1; index >= 0; index -= 1) {
+      const width = data[index].videoWidth;
+      const height = data[index].videoHeight;
+      if (Number.isFinite(width) && Number.isFinite(height)) {
+        return `${Math.round(width)}x${Math.round(height)} px`;
+      }
+    }
     return null;
   }
 

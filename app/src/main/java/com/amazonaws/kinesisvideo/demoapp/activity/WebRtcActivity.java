@@ -187,6 +187,8 @@ public class WebRtcActivity extends AppCompatActivity {
     private volatile String bannerLocalAddress = "--";
     private volatile String bannerRemoteAddress = "--";
     private volatile String bannerPathType = "UNDEFINED";
+    private volatile String bannerVideoResolution = VIDEO_SIZE_WIDTH + "x" + VIDEO_SIZE_HEIGHT;
+    private volatile String bannerVideoFps = String.valueOf(VIDEO_FPS);
     private PeerConnection.IceConnectionState currentIceConnectionState = PeerConnection.IceConnectionState.NEW;
 
     private double lastVideoTimestampUs = -1d;
@@ -925,7 +927,7 @@ public class WebRtcActivity extends AppCompatActivity {
                     Log.d(TAG, "Stats: " + entry.getKey() + ", " + entry.getValue());
                 }
                 updateBannerStats(statsMap);
-            }), 0, 10, TimeUnit.SECONDS);
+            }), 0, 1, TimeUnit.SECONDS);
         }
 
         addDataChannelToLocalPeer();
@@ -966,13 +968,16 @@ public class WebRtcActivity extends AppCompatActivity {
         Long newestVideoBytes = null;
         double newestVideoTimestampUs = -1d;
         Double newestVideoJitterSeconds = null;
+        Long videoWidth = null;
+        Long videoHeight = null;
+        Double videoFps = null;
 
         Long newestAudioBytes = null;
         double newestAudioTimestampUs = -1d;
         Double newestAudioJitterSeconds = null;
 
-            String selectedLocalCandidateId = null;
-            String selectedRemoteCandidateId = null;
+        String selectedLocalCandidateId = null;
+        String selectedRemoteCandidateId = null;
         Double selectedRttSeconds = null;
 
         for (Map.Entry<String, RTCStats> entry : statsMap.entrySet()) {
@@ -986,28 +991,66 @@ public class WebRtcActivity extends AppCompatActivity {
                 final Double jitterSeconds = getDoubleMember(members, "jitter", null);
                 final double timestampUs = stats.getTimestampUs();
 
-                if ("video".equals(mediaType) && bytes != null && timestampUs > newestVideoTimestampUs) {
-                    newestVideoTimestampUs = timestampUs;
-                    newestVideoBytes = bytes;
-                    newestVideoJitterSeconds = jitterSeconds;
-                }
-
-                if ("audio".equals(mediaType) && bytes != null && timestampUs > newestAudioTimestampUs) {
-                    newestAudioTimestampUs = timestampUs;
-                    newestAudioBytes = bytes;
-                    newestAudioJitterSeconds = jitterSeconds;
+                if ("video".equalsIgnoreCase(mediaType)) {
+                    final Long width = getLongMember(members, "frameWidth", null);
+                    final Long height = getLongMember(members, "frameHeight", null);
+                    final Double fps = getDoubleMember(members, "framesPerSecond", null);
+                    if (width != null && width > 0) {
+                        videoWidth = width;
+                    }
+                    if (height != null && height > 0) {
+                        videoHeight = height;
+                    }
+                    if (fps != null && fps > 0d) {
+                        videoFps = fps;
+                    }
+                    if (bytes != null && timestampUs > newestVideoTimestampUs) {
+                        newestVideoTimestampUs = timestampUs;
+                        newestVideoBytes = bytes;
+                        newestVideoJitterSeconds = jitterSeconds;
+                    }
+                } else if ("audio".equalsIgnoreCase(mediaType)) {
+                    if (bytes != null && timestampUs > newestAudioTimestampUs) {
+                        newestAudioTimestampUs = timestampUs;
+                        newestAudioBytes = bytes;
+                        newestAudioJitterSeconds = jitterSeconds;
+                    }
                 }
             }
 
             if ("candidate-pair".equals(statsType)) {
                 final String state = getStringMember(members, "state", "");
-                final boolean candidatePairSucceeded = "succeeded".equals(state);
-                if (candidatePairSucceeded && selectedRttSeconds == null) {
+                if ("succeeded".equalsIgnoreCase(state) && selectedRttSeconds == null) {
                     selectedRttSeconds = getDoubleMember(members, "currentRoundTripTime", null);
                     selectedLocalCandidateId = getStringMember(members, "localCandidateId", null);
                     selectedRemoteCandidateId = getStringMember(members, "remoteCandidateId", null);
                 }
             }
+
+            if ("media-source".equalsIgnoreCase(statsType) || "track".equalsIgnoreCase(statsType)) {
+                final String mediaType = getStringMember(members, "kind", getStringMember(members, "mediaType", "video"));
+                if ("video".equalsIgnoreCase(mediaType)) {
+                    final Long width = getLongMember(members, "width", getLongMember(members, "frameWidth", null));
+                    final Long height = getLongMember(members, "height", getLongMember(members, "frameHeight", null));
+                    final Double fps = getDoubleMember(members, "framesPerSecond", null);
+                    if (width != null && width > 0) {
+                        videoWidth = width;
+                    }
+                    if (height != null && height > 0) {
+                        videoHeight = height;
+                    }
+                    if (fps != null && fps > 0d) {
+                        videoFps = fps;
+                    }
+                }
+            }
+        }
+
+        if (videoWidth != null && videoHeight != null) {
+            bannerVideoResolution = videoWidth + "x" + videoHeight;
+        }
+        if (videoFps != null && videoFps > 0d) {
+            bannerVideoFps = String.format(Locale.US, "%.2f", videoFps);
         }
 
         if (newestVideoBytes != null && newestVideoTimestampUs > 0d) {
@@ -1071,6 +1114,7 @@ public class WebRtcActivity extends AppCompatActivity {
                 + "\nLatency: " + bannerLatencyMs + " ms"
                 + "\nVideo Rate: " + bannerVideoRateKbps + " kbps | Video Jitter: " + bannerVideoJitterMs + " ms"
                 + "\nAudio Rate: " + bannerAudioRateKbps + " kbps | Audio Jitter: " + bannerAudioJitterMs + " ms"
+                + "\nVideo: " + bannerVideoResolution + " @ " + bannerVideoFps + " FPS"
 				+ "\n"
                 + "\nLocal IP: " + bannerLocalAddress + " (This device)"
                 + "\nRemote IP: " + bannerRemoteAddress + " (Peer device)";
@@ -1319,6 +1363,9 @@ public class WebRtcActivity extends AppCompatActivity {
         double currentVideoTimestampUs = -1d;
         long currentAudioBytes = -1L;
         double currentAudioTimestampUs = -1d;
+        Long videoWidth = null;
+        Long videoHeight = null;
+        Double videoFps = null;
 
         for (Map.Entry<String, RTCStats> entry : statsMap.entrySet()) {
             final RTCStats stats = entry.getValue();
@@ -1349,6 +1396,18 @@ public class WebRtcActivity extends AppCompatActivity {
                         currentVideoTimestampUs = timestampUs;
                         currentVideoBytes = bytes;
                     }
+                    final Long width = getLongMember(members, "frameWidth", null);
+                    final Long height = getLongMember(members, "frameHeight", null);
+                    final Double fps = getDoubleMember(members, "framesPerSecond", null);
+                    if (width != null && width > 0) {
+                        videoWidth = width;
+                    }
+                    if (height != null && height > 0) {
+                        videoHeight = height;
+                    }
+                    if (fps != null && fps > 0d) {
+                        videoFps = fps;
+                    }
                     if (jitterSeconds != null && jitterSeconds >= 0d) {
                         jitterVideoMs = jitterSeconds * 1000d;
                     }
@@ -1356,9 +1415,6 @@ public class WebRtcActivity extends AppCompatActivity {
                     if (bytes != null && timestampUs > currentAudioTimestampUs) {
                         currentAudioTimestampUs = timestampUs;
                         currentAudioBytes = bytes;
-                    }
-                    if (jitterSeconds != null && jitterSeconds >= 0d) {
-                        jitterAudioMs = jitterSeconds * 1000d;
                     }
                 }
 
@@ -1369,6 +1425,34 @@ public class WebRtcActivity extends AppCompatActivity {
                 totalPacketsLost += lost;
                 totalPacketsReceived += received;
                 totalPacketsSent += sent;
+            }
+
+            if ("candidate-pair".equals(statsType)) {
+                final String state = getStringMember(members, "state", "");
+                if ("succeeded".equalsIgnoreCase(state) && latencyMs < 0d) {
+                    final Double rttSeconds = getDoubleMember(members, "currentRoundTripTime", null);
+                    if (rttSeconds != null) {
+                        latencyMs = rttSeconds * 1000d;
+                    }
+                }
+            }
+
+            if ("media-source".equalsIgnoreCase(statsType) || "track".equalsIgnoreCase(statsType)) {
+                final String mediaType = getStringMember(members, "kind", getStringMember(members, "mediaType", "video"));
+                if ("video".equalsIgnoreCase(mediaType)) {
+                    final Long width = getLongMember(members, "width", getLongMember(members, "frameWidth", null));
+                    final Long height = getLongMember(members, "height", getLongMember(members, "frameHeight", null));
+                    final Double fps = getDoubleMember(members, "framesPerSecond", null);
+                    if (width != null && width > 0) {
+                        videoWidth = width;
+                    }
+                    if (height != null && height > 0) {
+                        videoHeight = height;
+                    }
+                    if (fps != null && fps > 0d) {
+                        videoFps = fps;
+                    }
+                }
             }
         }
 
@@ -1416,6 +1500,12 @@ public class WebRtcActivity extends AppCompatActivity {
             sample.put("bitrateKbps", bitrateVideoKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateVideoKbps) : bitrateAudioKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateAudioKbps) : JSONObject.NULL);
             sample.put("bitrateAudioKbps", bitrateAudioKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateAudioKbps) : JSONObject.NULL);
             sample.put("bitrateVideoKbps", bitrateVideoKbps >= 0d ? String.format(Locale.US, "%.2f", bitrateVideoKbps) : JSONObject.NULL);
+            final long resolvedVideoWidth = videoWidth != null ? videoWidth : (long) VIDEO_SIZE_WIDTH;
+            final long resolvedVideoHeight = videoHeight != null ? videoHeight : (long) VIDEO_SIZE_HEIGHT;
+            final double resolvedVideoFps = videoFps != null ? videoFps : (double) VIDEO_FPS;
+            sample.put("videoWidth", resolvedVideoWidth);
+            sample.put("videoHeight", resolvedVideoHeight);
+            sample.put("videoFps", resolvedVideoFps);
             sample.put("packetsLost", packetsLost);
             sample.put("packetsReceived", packetsReceived);
             sample.put("packetsSent", packetsSent);
@@ -1762,10 +1852,11 @@ public class WebRtcActivity extends AppCompatActivity {
                         layoutParams.rightMargin = deltaOfDownXAndMargin - X;
                         layoutParams.bottomMargin = deltaOfDownYAndMargin - Y;
 
+                       
                         // shouldn't be out of screen
                         if (layoutParams.rightMargin >= mMarginRight - lp.width) {
                             layoutParams.rightMargin = mMarginRight - lp.width;
-                        }
+                                               }
 
                         if (layoutParams.bottomMargin >= mMarginBottom - lp.height) {
                             layoutParams.bottomMargin = mMarginBottom - lp.height;
@@ -1775,11 +1866,12 @@ public class WebRtcActivity extends AppCompatActivity {
                             layoutParams.rightMargin = 0;
                         }
 
-                        if (layoutParams.bottomMargin <= 0) {
+                        if (layoutParams.bottomMargin <=  0) {
                             layoutParams.bottomMargin = 0;
                         }
 
                         localView.setLayoutParams(layoutParams);
+                        break;
                 }
                 return false;
             }
