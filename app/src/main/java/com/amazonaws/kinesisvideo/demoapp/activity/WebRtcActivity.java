@@ -776,7 +776,13 @@ public class WebRtcActivity extends AppCompatActivity {
         startStatsButton = findViewById(R.id.start_stats_button);
         if (startStatsButton != null) {
             startStatsButton.setVisibility(View.GONE);
-            startStatsButton.setOnClickListener(v -> startManualStatsCollection());
+            startStatsButton.setOnClickListener(v -> {
+                if (manualStatsCollecting) {
+                    finishManualStatsCollection();
+                } else {
+                    startManualStatsCollection();
+                }
+            });
         }
         updateManualStatsButtonState();
 
@@ -1146,7 +1152,7 @@ public class WebRtcActivity extends AppCompatActivity {
         return String.format(Locale.US, "%.0f", rateKbps);
     }
 
-    private static final long MANUAL_STATS_DURATION_MS = TimeUnit.MINUTES.toMillis(10);
+    private static final long MANUAL_STATS_DURATION_MS = TimeUnit.MINUTES.toMillis(120);
 
     private void startManualStatsCollection() {
         if (manualStatsCollecting) {
@@ -1177,10 +1183,10 @@ public class WebRtcActivity extends AppCompatActivity {
                 return;
             }
             final long elapsedMs = System.currentTimeMillis() - manualStatsStartTimeMs;
-            final long remainingSeconds = Math.max(0L, (MANUAL_STATS_DURATION_MS - elapsedMs + 999L) / 1000L);
+            final long elapsedSeconds = Math.max(0L, elapsedMs / 1000L);
             runOnUiThread(() -> {
                 if (startStatsButton != null) {
-                    startStatsButton.setText("Coletando... " + remainingSeconds + "s");
+                    startStatsButton.setText("Parar coleta (" + elapsedSeconds + " / " + (MANUAL_STATS_DURATION_MS / 1000L) + " s)");
                 }
             });
 
@@ -1245,7 +1251,33 @@ public class WebRtcActivity extends AppCompatActivity {
             return;
         }
 
-        final String fileName = "webrtc_stats_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".json";
+        final String suggestedName = "webrtc_stats_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date())
+                + ".json";
+
+        runOnUiThread(() -> {
+            final EditText nameInput = new EditText(this);
+            nameInput.setText(suggestedName);
+            nameInput.setSelection(suggestedName.length());
+
+            new AlertDialog.Builder(this)
+                    .setTitle("Nome do arquivo")
+                    .setMessage("Confirme ou edite o nome do arquivo JSON:")
+                    .setView(nameInput)
+                    .setNegativeButton("Cancelar", (dialog, which) -> updateManualStatsButtonState())
+                    .setPositiveButton("Salvar", (dialog, which) -> saveStatsJsonWithName(nameInput.getText().toString()))
+                    .show();
+        });
+    }
+
+    private void saveStatsJsonWithName(final String requestedName) {
+        if (manualStatsJson == null) {
+            runOnUiThread(() -> Toast.makeText(this, "Nenhum dado de análise disponível para salvar.", Toast.LENGTH_LONG).show());
+            updateManualStatsButtonState();
+            return;
+        }
+
+        final String fileName = sanitizeStatsJsonFileName(requestedName);
         final String savedPath = "Downloads/" + fileName;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1524,8 +1556,8 @@ public class WebRtcActivity extends AppCompatActivity {
             }
             if (manualStatsCollecting) {
                 startStatsButton.setVisibility(View.VISIBLE);
-                startStatsButton.setEnabled(false);
-                startStatsButton.setText("Coletando...");
+                startStatsButton.setEnabled(true);
+                startStatsButton.setText("Parar coleta");
                 return;
             }
 
@@ -1900,5 +1932,19 @@ public class WebRtcActivity extends AppCompatActivity {
         // or other notification behaviors after this
         final NotificationManager notificationManager = getSystemService(NotificationManager.class);
         notificationManager.createNotificationChannel(channel);
+    }
+
+    private String sanitizeStatsJsonFileName(final String requestedName) {
+        String fileName = requestedName == null ? "" : requestedName.trim();
+        if (fileName.isEmpty()) {
+            fileName = "webrtc_stats_"
+                    + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        }
+
+        fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (!fileName.toLowerCase(Locale.US).endsWith(".json")) {
+            fileName += ".json";
+        }
+        return fileName;
     }
 }
